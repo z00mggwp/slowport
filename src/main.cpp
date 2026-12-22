@@ -51,7 +51,7 @@ class Painter {
 public:
     ComPtr<ID2D1Factory> d2d;
     ComPtr<IDWriteFactory> write;
-    ComPtr<IDWriteTextFormat> title, number, numberRight, name, body, small, smallRight, right, strong;
+    ComPtr<IDWriteTextFormat> title, number, numberRight, name, body, note, noteRight, right, strong;
 
     Painter() {
         check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
@@ -61,11 +61,11 @@ public:
         numberRight = format(27, DWRITE_FONT_WEIGHT_NORMAL, true);
         name = format(18, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         body = format(15, DWRITE_FONT_WEIGHT_NORMAL);
-        small = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
-        smallRight = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
+        note = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
+        noteRight = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
         right = format(17, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
         strong = format(15, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        for (auto* f : {numberRight.Get(), smallRight.Get(), right.Get()}) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        for (auto* f : {numberRight.Get(), noteRight.Get(), right.Get()}) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
         for (auto* f : {name.Get(), right.Get()}) {
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             ComPtr<IDWriteInlineObject> dots;
@@ -154,8 +154,8 @@ struct View {
             if (v.slow()) {
                 const auto speed = v.bad ? c.red : c.amber;
                 y += p.text(to, label, p.name.Get(), margin, y, inner, c.ink) + 8;
-                p.text(to, turkish ? L"şu an" : L"now", p.small.Get(), margin, y, inner / 2, c.muted);
-                y += p.text(to, turkish ? L"olabilecek" : L"possible", p.smallRight.Get(), margin + inner / 2, y, inner / 2, c.muted);
+                p.text(to, turkish ? L"şu an" : L"now", p.note.Get(), margin, y, inner / 2, c.muted);
+                y += p.text(to, turkish ? L"olabilecek" : L"possible", p.noteRight.Get(), margin + inner / 2, y, inner / 2, c.muted);
                 p.text(to, speedText(d.now), p.number.Get(), margin, y, inner / 2, speed);
                 y += p.text(to, speedText(d.can), p.numberRight.Get(), margin + inner / 2, y, inner / 2, c.ink) + 8;
                 cable(p, to, c, margin, y, inner, static_cast<float>(d.now) / static_cast<float>(d.can), speed);
