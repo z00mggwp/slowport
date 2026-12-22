@@ -1,0 +1,4 @@
+build/
+*.png
+!docs/*.png
+list.json

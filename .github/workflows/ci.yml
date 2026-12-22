@@ -1,0 +1,61 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -A x64
+      - run: cmake --build build --config Release --parallel
+      - run: build\Release\tests.exe
+      - name: The real program
+        run: |
+          $exe = 'build\Release\slowport.exe'
+          foreach ($what in 'en', 'tr', 'fine', 'real') {
+            $p = Start-Process $exe '--picture', "$what.png", $what -Wait -PassThru
+            if ($p.ExitCode -or (Get-Item "$what.png").Length -lt 9000) { throw "picture $what" }
+          }
+          $p = Start-Process $exe '--json' -Wait -PassThru -RedirectStandardOutput list.json
+          Get-Content list.json
+          Get-Content list.json -Raw | ConvertFrom-Json | Out-Null
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 4
+          Start-Process $exe
+          Start-Sleep 2
+          $p.Refresh()
+          if ($p.HasExited -or @(Get-Process slowport).Count -ne 1) { throw 'the window' }
+          "title: $($p.MainWindowTitle), memory: $([int]($p.PrivateMemorySize64 / 1MB)) MB"
+          if ($p.MainWindowTitle -notmatch 'slowport$') { throw 'title' }
+          [void]$p.CloseMainWindow()
+          if (-not $p.WaitForExit(5000)) { throw 'it does not close' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slowport
+          path: |
+            build/Release/slowport.exe
+            *.png
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: slowport
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out/build/Release 2>/dev/null || cd "$(dirname "$(find out -name slowport.exe)")"
+          sha256sum slowport.exe > slowport.exe.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes slowport.exe slowport.exe.sha256
