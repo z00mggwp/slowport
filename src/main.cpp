@@ -3,6 +3,7 @@
 #include <windowsx.h>
 #include <d2d1.h>
 #include <dbt.h>
+#include <dwmapi.h>
 #include <dwrite.h>
 #include <initguid.h>
 #include <shellapi.h>
@@ -30,8 +31,17 @@ constexpr UINT_PTR settleTimer = 1;
 constexpr float margin = 36, footer = 56;
 
 D2D1_COLOR_F color(unsigned rgb) { return D2D1::ColorF(rgb); }
-const auto paper = color(0xFFFFFF), ink = color(0x14213D), muted = color(0x55607A), track = color(0xDDE3EE), footerColor = color(0xEEF1F7), red = color(0xD62839), amber = color(0xB86E00),
-           blue = color(0x1D5FD1);
+
+struct Colors { D2D1_COLOR_F paper, ink, muted, line, lane, metal, footer, red, amber, blue; };
+const Colors day{color(0xFFFFFF), color(0x101B33), color(0x505B75), color(0xDFE4EE), color(0xD3DAE8), color(0x8792AB), color(0xEEF1F7), color(0xC81E33), color(0x9A5700), color(0x1650C4)};
+const Colors night{color(0x111726), color(0xEEF2FB), color(0xA3AEC6), color(0x29324A), color(0x323D58), color(0x8A96B2), color(0x1A2236), color(0xFF7583), color(0xF2B04A), color(0x86AEFF)};
+const auto white = color(0xFFFFFF), bandRed = color(0xB3182C), bandAmber = color(0x8F5000), bandBlue = color(0x1448B0);
+
+bool darkApps() {
+    DWORD light = 1, size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return light == 0;
+}
 
 void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
 
@@ -41,18 +51,22 @@ class Painter {
 public:
     ComPtr<ID2D1Factory> d2d;
     ComPtr<IDWriteFactory> write;
-    ComPtr<IDWriteTextFormat> title, name, body, bodyRight, strong;
+    ComPtr<IDWriteTextFormat> title, number, numberRight, name, body, small, smallRight, right, strong;
 
     Painter() {
         check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
         check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(write.GetAddressOf())));
-        title = format(30, DWRITE_FONT_WEIGHT_BOLD);
-        name = format(17, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        body = format(14.5f, DWRITE_FONT_WEIGHT_NORMAL);
-        bodyRight = format(17, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        bodyRight->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        strong = format(14.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        for (auto* f : {name.Get(), bodyRight.Get()}) {
+        title = format(34, DWRITE_FONT_WEIGHT_BOLD, true);
+        number = format(27, DWRITE_FONT_WEIGHT_BOLD, true);
+        numberRight = format(27, DWRITE_FONT_WEIGHT_NORMAL, true);
+        name = format(18, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        body = format(15, DWRITE_FONT_WEIGHT_NORMAL);
+        small = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
+        smallRight = format(13.5f, DWRITE_FONT_WEIGHT_NORMAL);
+        right = format(17, DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
+        strong = format(15, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        for (auto* f : {numberRight.Get(), smallRight.Get(), right.Get()}) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        for (auto* f : {name.Get(), right.Get()}) {
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             ComPtr<IDWriteInlineObject> dots;
             check(write->CreateEllipsisTrimmingSign(f, &dots));
@@ -61,9 +75,9 @@ public:
         }
     }
 
-    ComPtr<IDWriteTextFormat> format(float size, DWRITE_FONT_WEIGHT weight) {
+    ComPtr<IDWriteTextFormat> format(float size, DWRITE_FONT_WEIGHT weight, bool head = false) {
         ComPtr<IDWriteTextFormat> f;
-        check(write->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", &f));
+        check(write->CreateTextFormat(head ? L"Bahnschrift" : L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", &f));
         return f;
     }
 
@@ -92,68 +106,92 @@ public:
 struct View {
     std::vector<Device> devices;
     Language language = Language::English;
-    bool watch = false;
+    bool watch = false, dark = false;
     float scroll = 0, content = 0;
     int focus = -1;  // 0 is the check box, 1 the language
     D2D1_RECT_F watchBox{}, languageBox{};
 
-    void draw(Painter& p, ID2D1RenderTarget* to, float width, float height) {
-        to->Clear(paper);
-        const float inner = width - 2 * margin;
-        to->PushAxisAlignedClip({0, 0, width, height - footer}, D2D1_ANTIALIAS_MODE_ALIASED);
-        float y = 30 - scroll;
-        const bool anySlow = std::any_of(devices.begin(), devices.end(), [&](const Device& d) { return judge(devices, static_cast<size_t>(&d - devices.data())).slow(); });
-        y += p.text(to, headline(devices, language), p.title.Get(), margin, y, inner, ink) + 4;
-        y += p.text(to, text("hint", language), p.body.Get(), margin, y, inner, muted) + 28;
+    // A plug, and a cable that has its color only as far as the speed goes. The length is true to scale.
+    static void cable(Painter& p, ID2D1RenderTarget* to, const Colors& c, float x, float y, float width, float part, D2D1_COLOR_F speed) {
+        p.bar(to, x, y + 3, 24, 22, 2, c.metal);
+        p.bar(to, x + 6, y + 8, 5, 4, 0, c.paper);
+        p.bar(to, x + 6, y + 16, 5, 4, 0, c.paper);
+        p.bar(to, x + 21, y, 34, 28, 5, c.ink);
+        const float from = x + 55, length = width - 55 - 16;
+        p.bar(to, from, y + 9, length + 8, 10, 0, c.lane);
+        p.bar(to, from, y + 9, std::max(4.0f, length * part), 10, 0, speed);
+        p.bar(to, x + width - 16, y + 2, 16, 24, 5, c.lane);
+        if (part >= 1) p.bar(to, x + width - 16, y + 2, 16, 24, 5, speed);
+    }
 
+    void draw(Painter& p, ID2D1RenderTarget* to, float width, float height) {
+        const Colors& c = dark ? night : day;
+        const bool turkish = language == Language::Turkish;
+        to->Clear(c.paper);
+        const float inner = width - 2 * margin;
+        bool anySlow = false, anyBad = false;
+        for (size_t i = 0; i < devices.size(); i++) {
+            const Verdict v = judge(devices, i);
+            anySlow = anySlow || v.slow();
+            anyBad = anyBad || v.bad;
+        }
+
+        // The band says it all, readable from the other end of the room
+        const float titleHeight = p.text(nullptr, headline(devices, language), p.title.Get(), 0, 0, inner, white);
+        const float hintHeight = p.text(nullptr, text("hint", language), p.body.Get(), 0, 0, inner, white);
+        const float band = 26 + titleHeight + 6 + hintHeight + 26;
+        p.bar(to, 0, 0, width, band, 0, anyBad ? bandRed : anySlow ? bandAmber : bandBlue);
+        p.text(to, headline(devices, language), p.title.Get(), margin, 26, inner, white);
+        p.text(to, text("hint", language), p.body.Get(), margin, 26 + titleHeight + 6, inner, white);
+
+        to->PushAxisAlignedClip({0, band, width, height - footer}, D2D1_ANTIALIAS_MODE_ALIASED);
+        float y = band + 26 - scroll;
         bool fineTitle = false;
         for (size_t i : order(devices)) {
             const Device& d = devices[i];
             const Verdict v = judge(devices, i);
             const std::wstring label = d.name + (d.drives.empty() ? L"" : L"  (" + d.drives + L")");
             if (v.slow()) {
-                const auto c = v.bad ? red : amber;
-                const std::wstring speeds = speedText(d.now).append(text("of", language)) + speedText(d.can);
-                p.text(to, label, p.name.Get(), margin, y, inner - 240, ink);
-                p.text(to, speeds, p.bodyRight.Get(), margin + inner - 230, y, 230, c);
-                y += 32;
-                // The gray lane is what the device could do, and the length of the colored one is true to scale
-                p.bar(to, margin, y, inner, 20, 4, track);
-                p.bar(to, margin, y, std::max(8.0f, inner * static_cast<float>(d.now) / static_cast<float>(d.can)), 20, 4, c);
-                y += 30;
-                y += p.text(to, advice(devices, i, language), p.body.Get(), margin, y, std::min(inner, 680.0f), ink) + 30;
+                const auto speed = v.bad ? c.red : c.amber;
+                y += p.text(to, label, p.name.Get(), margin, y, inner, c.ink) + 8;
+                p.text(to, turkish ? L"şu an" : L"now", p.small.Get(), margin, y, inner / 2, c.muted);
+                y += p.text(to, turkish ? L"olabilecek" : L"possible", p.smallRight.Get(), margin + inner / 2, y, inner / 2, c.muted);
+                p.text(to, speedText(d.now), p.number.Get(), margin, y, inner / 2, speed);
+                y += p.text(to, speedText(d.can), p.numberRight.Get(), margin + inner / 2, y, inner / 2, c.ink) + 8;
+                cable(p, to, c, margin, y, inner, static_cast<float>(d.now) / static_cast<float>(d.can), speed);
+                y += 40;
+                y += p.text(to, advice(devices, i, language), p.body.Get(), margin, y, std::min(inner, 640.0f), c.ink) + 38;
                 continue;
             }
-            if (!fineTitle && anySlow) {
-                y += p.text(to, text("fine", language), p.strong.Get(), margin, y, inner, muted) + 10;
-            }
+            if (!fineTitle && anySlow) y += p.text(to, text("fine", language), p.strong.Get(), margin, y, inner, c.muted) + 6;
+            else if (fineTitle) p.bar(to, margin, y, inner, 1, 0, c.line);
             fineTitle = true;
-            p.text(to, label, p.name.Get(), margin, y, inner - 140, ink);
-            p.text(to, speedText(d.now), p.bodyRight.Get(), margin + inner - 130, y, 130, blue);
-            y += 36;
+            p.text(to, label, p.name.Get(), margin, y + 11, inner - 150, c.ink);
+            p.text(to, speedText(d.now), p.right.Get(), margin + inner - 140, y + 12, 140, c.blue);
+            y += 47;
         }
         content = y + scroll + 10;
         to->PopAxisAlignedClip();
 
         const float top = height - footer;
-        p.bar(to, 0, top, width, footer, 0, footerColor);
-        p.bar(to, margin, top + 18, 20, 20, 4, watch ? blue : muted);
-        if (!watch) p.bar(to, margin + 2, top + 20, 16, 16, 2.5f, footerColor);
+        p.bar(to, 0, top, width, footer, 0, c.footer);
+        p.bar(to, margin, top + 18, 20, 20, 4, watch ? c.blue : c.muted);
+        if (!watch) p.bar(to, margin + 2, top + 20, 16, 16, 2.5f, c.footer);
         else {
-            ComPtr<ID2D1SolidColorBrush> white;
-            check(to->CreateSolidColorBrush(paper, &white));
-            to->DrawLine({margin + 5, top + 28.5f}, {margin + 8.8f, top + 32.3f}, white.Get(), 2.2f);
-            to->DrawLine({margin + 8.3f, top + 32.3f}, {margin + 15.3f, top + 23.8f}, white.Get(), 2.2f);
+            ComPtr<ID2D1SolidColorBrush> tick;
+            check(to->CreateSolidColorBrush(c.paper, &tick));
+            to->DrawLine({margin + 5, top + 28.5f}, {margin + 8.8f, top + 32.3f}, tick.Get(), 2.2f);
+            to->DrawLine({margin + 8.3f, top + 32.3f}, {margin + 15.3f, top + 23.8f}, tick.Get(), 2.2f);
         }
         float w = 0;
-        const float h = p.text(to, text("watch", language), p.body.Get(), margin + 30, top + 18, inner, ink, &w);
+        const float h = p.text(to, text("watch", language), p.body.Get(), margin + 30, top + 18, inner, c.ink, &w);
         watchBox = {margin, top + 10, margin + 30 + w, top + 18 + h + 6};
-        p.text(nullptr, text("language", language), p.strong.Get(), 0, 0, inner, ink, &w);
-        p.text(to, text("language", language), p.strong.Get(), width - margin - w, top + 18, inner, blue);
+        p.text(nullptr, text("language", language), p.strong.Get(), 0, 0, inner, c.ink, &w);
+        p.text(to, text("language", language), p.strong.Get(), width - margin - w, top + 18, inner, c.blue);
         languageBox = {width - margin - w - 8, top + 10, width - margin + 8, top + 18 + h + 6};
         if (focus >= 0) {
             ComPtr<ID2D1SolidColorBrush> brush;
-            check(to->CreateSolidColorBrush(ink, &brush));
+            check(to->CreateSolidColorBrush(c.ink, &brush));
             auto box = focus == 0 ? watchBox : languageBox;
             if (focus == 0) { box.left -= 6; box.right += 6; }
             to->DrawRoundedRectangle(D2D1::RoundedRect(box, 5, 5), brush.Get(), 2);
@@ -195,9 +233,11 @@ public:
         RegisterClassExW(&c);
         view.language = systemLanguage();
         view.watch = autostart();
+        look();
         const UINT dpi = GetDpiForSystem();
-        CreateWindowExW(0, c.lpszClassName, L"slowport", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(820, dpi, 96), MulDiv(640, dpi, 96), nullptr, nullptr, c.hInstance, this);
+        CreateWindowExW(0, c.lpszClassName, L"slowport", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(820, dpi, 96), MulDiv(720, dpi, 96), nullptr, nullptr, c.hInstance, this);
         if (!window) return 1;
+        look();
         DEV_BROADCAST_DEVICEINTERFACE_W filter{sizeof filter, DBT_DEVTYP_DEVICEINTERFACE};
         for (const GUID& kind : {GUID_DEVINTERFACE_USB_DEVICE, GUID_DEVINTERFACE_USB_HUB}) {
             filter.dbcc_classguid = kind;
@@ -223,6 +263,15 @@ private:
     bool scanning = false, again = false, first = true;
     std::set<std::wstring> known;
     UINT taskbarCreated = 0;
+
+    // The title bar follows the light or dark apps of Windows, like the page
+    void look() {
+        view.dark = darkApps();
+        if (!window) return;
+        const BOOL on = view.dark;
+        DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &on, sizeof on);
+        InvalidateRect(window, nullptr, FALSE);
+    }
 
     void show() {
         ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
@@ -323,6 +372,7 @@ private:
             case WM_PAINT: paint(); return 0;
             case WM_ERASEBKGND: return 1;
             case WM_SIZE: scrollBy(0); return 0;
+            case WM_SETTINGCHANGE: look(); return 0;
             case WM_DPICHANGED: {
                 const auto* r = reinterpret_cast<const RECT*>(l);
                 SetWindowPos(window, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -413,13 +463,14 @@ int picture(const wchar_t* path, const wchar_t* which) {
     View v;
     const std::wstring_view kind = which;
     v.devices = kind == L"real" ? scan() : example();
+    v.dark = kind == L"dark";
     if (kind == L"tr") v.language = Language::Turkish;
     if (kind == L"fine") v.devices.erase(v.devices.begin(), v.devices.begin() + 2);
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1RenderTarget> to;
     check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
-    constexpr UINT width = 820, height = 600;
+    constexpr UINT width = 820, height = 640;
     check(wic->CreateBitmap(width * 2, height * 2, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
     check(p.d2d->CreateWicBitmapRenderTarget(bitmap.Get(), D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 192, 192), &to));
     to->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);

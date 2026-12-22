@@ -18,7 +18,7 @@ jobs:
       - name: The real program
         run: |
           $exe = 'build\Release\slowport.exe'
-          foreach ($what in 'en', 'tr', 'fine', 'real') {
+          foreach ($what in 'en', 'tr', 'dark', 'fine', 'real') {
             $p = Start-Process $exe '--picture', "$what.png", $what -Wait -PassThru
             if ($p.ExitCode -or (Get-Item "$what.png").Length -lt 9000) { throw "picture $what" }
           }

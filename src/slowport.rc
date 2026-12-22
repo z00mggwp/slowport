@@ -5,8 +5,8 @@ IDI_APP ICON "slowport.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "slowport.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 {
@@ -14,7 +14,7 @@ FILETYPE VFT_APP
         BLOCK "040904b0" {
             VALUE "FileDescription", "slowport"
             VALUE "ProductName", "slowport"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "0.2.0"
             VALUE "LegalCopyright", "MIT License"
         }
     }
