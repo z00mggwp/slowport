@@ -24,6 +24,13 @@ Plug something in or out, and the window changes by itself. Turn on *Start with 
 
 No installation, no administrator, no driver, no internet. It only reads.
 
+With [Scoop](https://scoop.sh):
+
+```
+scoop bucket add z00 https://github.com/z00mggwp/scoop-bucket
+scoop install z00/slowport
+```
+
 ## In the terminal
 
 ```
